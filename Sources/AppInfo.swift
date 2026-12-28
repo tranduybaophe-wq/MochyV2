@@ -137,6 +137,69 @@ enum AppSettings {
         }
     }
 
+    /// Kiểu chất liệu đĩa: Vinyl đen, CD bạc cầu vồng, Vinyl màu trong suốt, Picture Disc.
+    static var discStyle: DiscStyle {
+        get { return DiscStyle(rawValue: defaults.integer(forKey: "player.discStyle")) ?? .vinyl }
+        set {
+            defaults.set(newValue.rawValue, forKey: "player.discStyle")
+            NotificationCenter.default.post(name: .discAppearanceChanged, object: nil)
+        }
+    }
+
+    /// Hiệu ứng vỏ bìa trượt đĩa ra (kiểu Sonic Atlas).
+    static var discSleeve: Bool {
+        get {
+            if defaults.object(forKey: "player.discSleeve") == nil { return true }
+            return defaults.bool(forKey: "player.discSleeve")
+        }
+        set {
+            defaults.set(newValue, forKey: "player.discSleeve")
+            NotificationCenter.default.post(name: .discAppearanceChanged, object: nil)
+        }
+    }
+
+    /// Nền phía sau mâm đĩa: Kính mờ theo bài, Tối OLED, hoặc Gỗ ấm Sonic Atlas.
+    static var discBackdrop: DiscBackdrop {
+        get { return DiscBackdrop(rawValue: defaults.integer(forKey: "player.discBackdrop")) ?? .ambient }
+        set {
+            defaults.set(newValue.rawValue, forKey: "player.discBackdrop")
+            NotificationCenter.default.post(name: .discAppearanceChanged, object: nil)
+        }
+    }
+
+    /// Tiếng hạ kim + tiếng rè nhẹ kiểu đĩa than (vinyl crackle).
+    static var vinylAudioFX: Bool {
+        get { return defaults.bool(forKey: "player.vinylAudioFX") }
+        set {
+            defaults.set(newValue, forKey: "player.vinylAudioFX")
+            VinylSoundFX.shared.syncWithPlayer()
+        }
+    }
+
+    /// Xoay đĩa tròn nhỏ trên thanh Mini Player.
+    static var miniDiscSpin: Bool {
+        get {
+            if defaults.object(forKey: "player.miniDiscSpin") == nil { return true }
+            return defaults.bool(forKey: "player.miniDiscSpin")
+        }
+        set {
+            defaults.set(newValue, forKey: "player.miniDiscSpin")
+            NotificationCenter.default.post(name: .discAppearanceChanged, object: nil)
+        }
+    }
+
+    /// Bộ trộn nhạc tự động (Auto-Mixer) sang bài kế tiếp.
+    static var autoMixMode: AutoMixMode {
+        get {
+            if defaults.object(forKey: "player.autoMixMode") == nil { return .dj }
+            return AutoMixMode(rawValue: defaults.integer(forKey: "player.autoMixMode")) ?? .dj
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: "player.autoMixMode")
+            NotificationCenter.default.post(name: .autoMixChanged, object: nil)
+        }
+    }
+
     /// Độ đậm của lời bài hát: 0 (Light) ... 6 (Black).
     static var lyricWeight: Int {
         get {
@@ -164,8 +227,83 @@ enum AppSettings {
     }
 }
 
+enum DiscStyle: Int, CaseIterable {
+    case vinyl = 0
+    case silverCD = 1
+    case translucent = 2
+    case picture = 3
+
+    var title: String {
+        switch self {
+        case .vinyl: return L("Vinyl đen cổ điển")
+        case .silverCD: return L("CD bạc cầu vồng")
+        case .translucent: return L("Vinyl màu trong suốt")
+        case .picture: return L("Picture Disc (ảnh phủ đĩa)")
+        }
+    }
+}
+
+enum DiscBackdrop: Int, CaseIterable {
+    case ambient = 0
+    case oled = 1
+    case wood = 2
+
+    var title: String {
+        switch self {
+        case .ambient: return L("Kính mờ theo bài")
+        case .oled: return L("Tối OLED")
+        case .wood: return L("Mâm gỗ ấm (Sonic Atlas)")
+        }
+    }
+}
+
+enum AutoMixMode: Int, CaseIterable {
+    case off = 0
+    case smooth = 1
+    case dj = 2
+    case radio = 3
+
+    var title: String {
+        switch self {
+        case .off: return L("Tắt")
+        case .smooth: return L("Mượt (6 giây)")
+        case .dj: return L("DJ tự trộn (10 giây)")
+        case .radio: return L("Radio Club (12 giây)")
+        }
+    }
+
+    var mixSeconds: Double {
+        switch self {
+        case .off: return 0
+        case .smooth: return 6
+        case .dj: return 10
+        case .radio: return 12
+        }
+    }
+
+    /// Bỏ qua vài giây tĩnh ở đầu bài mới khi trộn kiểu DJ / Radio.
+    var introSkipFraction: Double {
+        switch self {
+        case .off, .smooth: return 0
+        case .dj: return 0.045
+        case .radio: return 0.06
+        }
+    }
+
+    var maxIntroSkipSeconds: Double {
+        switch self {
+        case .off, .smooth: return 0
+        case .dj: return 6.0
+        case .radio: return 8.0
+        }
+    }
+}
+
 extension Notification.Name {
     static let cdDiscModeChanged = Notification.Name("mochy.cdDiscModeChanged")
+    static let discAppearanceChanged = Notification.Name("mochy.discAppearanceChanged")
+    static let autoMixChanged = Notification.Name("mochy.autoMixChanged")
+    static let autoMixStateChanged = Notification.Name("mochy.autoMixStateChanged")
 }
 
 /// So sánh phiên bản dạng "12.5.8": true nếu `current` >= `required`.

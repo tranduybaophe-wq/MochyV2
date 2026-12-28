@@ -11,6 +11,9 @@ import UIKit
 /// Bố cục xoay ngang của màn hình đang phát: bên trái bìa + tên bài + tiến trình + điều khiển, bên phải là lời (do NowPlaying đặt).
 final class LandscapeStage: UIView {
     let cover = UIImageView()
+    let discView = DiscPlayerView()
+    private let clockLabel = UILabel()
+    private var clockTimer: Timer?
     private let coverShadow = UIView()   // bóng đặt ở lớp riêng: lớp bìa cần cắt bo góc nên không thể vừa đổ bóng vừa cắt
     private let titleLabel = MarqueeLabel()
     private let artistLabel = UILabel()
@@ -89,7 +92,52 @@ final class LandscapeStage: UIView {
         addSubview(frameView)
         addSubview(coverShadow)
         [cover, titleLabel, artistLabel].forEach { addSubview($0) }
+        discView.allowsSleeve = false
+        discView.isHidden = true
+        discView.onScrub = { [weak self] v, ended in self?.onScrub?(v, ended) }
+        addSubview(discView)
+        clockLabel.font = RoundedFont.font(18, index: 6)
+        clockLabel.textColor = UIColor(white: 1, alpha: 0.72)
+        clockLabel.textAlignment = .center
+        clockLabel.alpha = 0
+        clockLabel.isUserInteractionEnabled = false
+        addSubview(clockLabel)
         controls.forEach { addSubview($0) }
+        NotificationCenter.default.addObserver(self, selector: #selector(syncDiscMode), name: .cdDiscModeChanged, object: nil)
+    }
+
+    deinit {
+        clockTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc func syncDiscMode() {
+        let on = AppSettings.cdDiscMode
+        discView.isHidden = !on
+        cover.isHidden = on
+        coverShadow.isHidden = on
+        discView.setActive(on && !isHidden)
+        setNeedsLayout()
+    }
+
+    func setStageActive(_ active: Bool) {
+        let on = active && AppSettings.cdDiscMode
+        discView.isHidden = !AppSettings.cdDiscMode
+        cover.isHidden = AppSettings.cdDiscMode
+        coverShadow.isHidden = AppSettings.cdDiscMode
+        discView.setActive(on)
+        clockTimer?.invalidate()
+        clockTimer = nil
+        if active {
+            updateClock()
+            clockTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.updateClock() }
+        }
+    }
+
+    private func updateClock() {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        clockLabel.text = f.string(from: Date())
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) chưa được hỗ trợ") }
@@ -136,6 +184,8 @@ final class LandscapeStage: UIView {
         cover.layer.masksToBounds = true
         coverShadow.frame = CGRect(x: coverX, y: y, width: s, height: s)
         coverShadow.transform = keepT
+        discView.frame = CGRect(x: coverX - 10, y: y - 10, width: s + 20, height: s + 20)
+        clockLabel.frame = CGRect(x: (w - 100) / 2, y: max(safe.top, 8) + 12, width: 100, height: 24)
         setShadowPath(radius: 12, animate: animate)
         y += s + 14
         titleLabel.frame = CGRect(x: x, y: y, width: tw, height: 26)
@@ -188,6 +238,8 @@ final class LandscapeStage: UIView {
         cover.transform = keepT
         coverShadow.frame = cover.frame
         coverShadow.transform = keepT
+        discView.frame = cover.frame.insetBy(dx: -16, dy: -16)
+        clockLabel.frame = CGRect(x: (w - 100) / 2, y: max(safe.top, 8) + 12, width: 100, height: 24)
         setShadowPath(radius: radius, animate: animate)
 
         let colW = min(rightRegion.width - 32, 440)
@@ -232,9 +284,10 @@ final class LandscapeStage: UIView {
         coverShadow.layer.shadowPath = path
     }
 
-    func set(title: String, artist: String, image: UIImage?) {
+    func set(title: String, artist: String, image: UIImage?, accent: UIColor? = nil, videoId: String? = nil) {
         titleLabel.text = title
         artistLabel.text = artist
+        discView.configure(videoId: videoId, image: image, title: title, accent: accent)
         if let image = image, cover.image !== image {
             UIView.transition(with: cover, duration: 0.4, options: .transitionCrossDissolve, animations: { self.cover.image = image }, completion: nil)
         }
@@ -244,10 +297,12 @@ final class LandscapeStage: UIView {
         if !progress.isDragging { progress.value = fraction }
         elapsed.text = elapsedText
         remaining.text = remainingText
+        discView.setProgress(fraction)
     }
 
     func setPlaying(_ playing: Bool) {
         playBtn.setImageAnimated(playing ? Icons.pause(52) : Icons.play(52), key: playing ? "pause" : "play")
+        discView.setPlaying(playing, animated: true)
         // Như video iOS: tạm dừng thì bìa co lại và tối đi, phát thì nở ra có nảy nhẹ.
         let t = playing ? CGAffineTransform.identity : CGAffineTransform(scaleX: 0.84, y: 0.84)
         UIView.animate(withDuration: 0.55, delay: 0, usingSpringWithDamping: playing ? 0.6 : 0.85, initialSpringVelocity: 0.5,
@@ -260,7 +315,10 @@ final class LandscapeStage: UIView {
 
     func setControls(visible: Bool, animated: Bool) {
         controlsVisible = visible
-        let apply = { self.topControls.forEach { $0.alpha = visible ? 1 : 0 } }
+        let apply = {
+            self.topControls.forEach { $0.alpha = visible ? 1 : 0 }
+            self.clockLabel.alpha = (visible || !AppSettings.cdDiscMode) ? 0 : 0.85
+        }
         if animated { UIView.animate(withDuration: 0.35, delay: 0, options: [.allowUserInteraction], animations: apply, completion: nil) } else { apply() }
     }
 

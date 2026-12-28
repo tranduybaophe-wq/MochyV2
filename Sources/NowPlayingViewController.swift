@@ -159,8 +159,10 @@ final class NowPlayingViewController: UIViewController {
     private let backFill = UIImageView()   // bản mờ của bìa phủ kín màn hình, nằm sau bìa vuông
     private let artFade = CAGradientLayer()
     private let video = VideoBackdrop()
+    private let discBackdropView = UIImageView()
     private let discView = DiscPlayerView()
     private let fluidView = FluidBackgroundView()
+    private var lastWoodBackdropSize = CGSize.zero
     private let bandBlur = ProgressiveBlurView(layers: 4)
     private let bandShade = GradientView()
     private let topShade = GradientView()
@@ -265,6 +267,9 @@ final class NowPlayingViewController: UIViewController {
         center.addObserver(self, selector: #selector(libraryChanged), name: .libraryChanged, object: nil)
         center.addObserver(self, selector: #selector(libraryChanged), name: .downloadChanged, object: nil)
         center.addObserver(self, selector: #selector(discModeChanged), name: .cdDiscModeChanged, object: nil)
+        center.addObserver(self, selector: #selector(discAppearanceChanged), name: .discAppearanceChanged, object: nil)
+        center.addObserver(self, selector: #selector(autoMixStateChanged), name: .autoMixStateChanged, object: nil)
+        center.addObserver(self, selector: #selector(autoMixStateChanged), name: .autoMixChanged, object: nil)
         stateChanged()
         apply(mode: .cover, animated: false)
         syncDiscVisibility(animated: false)
@@ -317,6 +322,7 @@ final class NowPlayingViewController: UIViewController {
         super.viewDidDisappear(animated)
         lyricsView.setRunning(false)
         discView.setActive(false)
+        stage.setStageActive(false)
         LiquidGlass.suspended = false
         idleTimer?.invalidate()
         video.stop()
@@ -327,6 +333,8 @@ final class NowPlayingViewController: UIViewController {
         let w = view.bounds.width, h = view.bounds.height
         mediaView.frame = view.bounds
         backFill.frame = mediaView.bounds
+        discBackdropView.frame = view.bounds
+        updateDiscBackdropTexture()
         // Bìa vuông rộng hết chiều ngang, phần đáy mờ dần vào nền; xoay ngang không dùng.
         // Màn cao (iPhone X trở lên): kéo bìa xuống sát tên bài cho đỡ trống (cắt bớt hai bên, tối đa cao 1,35 lần ngang).
         var artH = min(w, h)
@@ -439,8 +447,14 @@ final class NowPlayingViewController: UIViewController {
         topShade.gradientLayer.colors = [UIColor(white: 0, alpha: 0.45).cgColor, UIColor.clear.cgColor]
         view.addSubview(topShade)
 
+        discBackdropView.isUserInteractionEnabled = false
+        discBackdropView.contentMode = .scaleAspectFill
+        discBackdropView.alpha = 0
+        view.insertSubview(discBackdropView, belowSubview: topShade)
+
         discView.alpha = 0
         discView.onTap = { [weak self] in self?.playTapped() }
+        discView.onScrub = { [weak self] value, ended in self?.scrubbed(value, ended: ended) }
         view.addSubview(discView)
 
         lyricsView.translatesAutoresizingMaskIntoConstraints = false
@@ -464,6 +478,7 @@ final class NowPlayingViewController: UIViewController {
         stage.queue.addTarget(self, action: #selector(queueTapped), for: .touchUpInside)
         stage.more.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         stage.lyricsBtn.addTarget(self, action: #selector(landscapeLyricsTapped), for: .touchUpInside)
+        stage.discView.onTap = { [weak self] in self?.playTapped() }
         view.addSubview(stage)
 
         dragZone.translatesAutoresizingMaskIntoConstraints = false
@@ -517,6 +532,9 @@ final class NowPlayingViewController: UIViewController {
 
         icon(lyricsButton, Icons.lyrics(28), #selector(lyricsTapped))
         icon(discButton, Icons.disc(28), #selector(discTapped))
+        let discHold = UILongPressGestureRecognizer(target: self, action: #selector(discLongPressed(_:)))
+        discHold.minimumPressDuration = 0.4
+        discButton.addGestureRecognizer(discHold)
         icon(deviceButton, Icons.reverb(28), #selector(reverbTapped))
         icon(queueButton, Icons.queue(28), #selector(queueTapped))
         routePicker.isUserInteractionEnabled = false
@@ -732,8 +750,11 @@ final class NowPlayingViewController: UIViewController {
         discView.isUserInteractionEnabled = show
         discButton.setImage(Icons.disc(28, filled: AppSettings.cdDiscMode), for: .normal)
         discButton.tintColor = AppSettings.cdDiscMode ? NowPlayingViewController.green : iconColor
+        updateDiscBackdropTexture()
+        let showCustomBackdrop = show && AppSettings.discBackdrop != .ambient
         let changes = {
             self.discView.alpha = show ? 1 : 0
+            self.discBackdropView.alpha = showCustomBackdrop ? 1 : 0
             self.artView.alpha = (show || self.mode != .cover || self.isLandscape) ? 0 : 1
         }
         if animated {
@@ -741,6 +762,131 @@ final class NowPlayingViewController: UIViewController {
         } else {
             changes()
         }
+    }
+
+    private func updateDiscBackdropTexture() {
+        switch AppSettings.discBackdrop {
+        case .ambient:
+            discBackdropView.image = nil
+            discBackdropView.backgroundColor = .clear
+        case .oled:
+            discBackdropView.image = nil
+            discBackdropView.backgroundColor = .black
+        case .wood:
+            discBackdropView.backgroundColor = UIColor(red: 0.14, green: 0.095, blue: 0.065, alpha: 1)
+            let sz = view.bounds.size
+            if sz.width > 40 && sz.height > 40 && (abs(sz.width - lastWoodBackdropSize.width) > 4 || abs(sz.height - lastWoodBackdropSize.height) > 4 || discBackdropView.image == nil) {
+                lastWoodBackdropSize = sz
+                discBackdropView.image = DiscPlayerView.makeWoodBackdrop(size: sz)
+            }
+        }
+    }
+
+    @objc private func discAppearanceChanged() {
+        syncDiscVisibility(animated: didAppearOnce)
+    }
+
+    @objc private func autoMixStateChanged() {
+        updateContextPillText()
+    }
+
+    private func updateContextPillText() {
+        let engine = PlayerEngine.shared
+        let context: String
+        if engine.isAutoMixing {
+            context = "AUTO-MIX · " + (engine.currentSong?.title ?? L("Đang trộn"))
+        } else {
+            context = engine.contextTitle ?? L("Đang phát")
+        }
+        if contextPill.titleLabel.text != context {
+            contextPill.titleLabel.text = context
+            let width = (context as NSString).size(withAttributes: [.font: contextPill.titleLabel.font as Any]).width
+            pillWidth?.constant = min(210, ceil(width) + 32)
+        }
+        contextPill.titleLabel.textColor = engine.isAutoMixing ? NowPlayingViewController.green : .white
+    }
+
+    @objc private func discLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        Haptics.tap()
+        showDiscAndMixSheet(sourceView: discButton)
+    }
+
+    private func showDiscAndMixSheet(sourceView: UIView) {
+        let sheet = UIAlertController(title: L("Tuỳ chỉnh đĩa & Auto-Mix"),
+                                      message: L("Nhấn giữ mặt đĩa để hãm, kéo đầu kim để tua, giữ nút đĩa để mở nhanh bảng này."),
+                                      preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: Lf("Chất liệu đĩa: %@", AppSettings.discStyle.title), style: .default) { [weak self] _ in
+            self?.chooseDiscStyle(sourceView: sourceView)
+        })
+        sheet.addAction(UIAlertAction(title: AppSettings.discSleeve ? L("Vỏ bìa trượt đĩa: Bật") : L("Vỏ bìa trượt đĩa: Tắt"), style: .default) { _ in
+            AppSettings.discSleeve.toggle()
+            Toast.show(AppSettings.discSleeve ? L("Vỏ bìa trượt đĩa: bật") : L("Vỏ bìa trượt đĩa: tắt"))
+        })
+        sheet.addAction(UIAlertAction(title: Lf("Nền mâm đĩa: %@", AppSettings.discBackdrop.title), style: .default) { [weak self] _ in
+            self?.chooseDiscBackdrop(sourceView: sourceView)
+        })
+        sheet.addAction(UIAlertAction(title: AppSettings.vinylAudioFX ? L("Tiếng đĩa than (Vinyl FX): Bật") : L("Tiếng đĩa than (Vinyl FX): Tắt"), style: .default) { _ in
+            AppSettings.vinylAudioFX.toggle()
+            Toast.show(AppSettings.vinylAudioFX ? L("Tiếng đĩa than: bật") : L("Tiếng đĩa than: tắt"))
+        })
+        sheet.addAction(UIAlertAction(title: Lf("Auto-Mixer: %@", AppSettings.autoMixMode.title), style: .default) { [weak self] _ in
+            self?.chooseAutoMixMode(sourceView: sourceView)
+        })
+        sheet.addAction(UIAlertAction(title: L("Trộn sang bài tiếp theo ngay"), style: .default) { _ in
+            Haptics.tap()
+            let mixed = PlayerEngine.shared.mixToNextNow()
+            Toast.show(mixed ? L("Đang trộn sang bài tiếp theo…") : L("Đang chuyển bài tiếp theo…"))
+        })
+        sheet.addAction(UIAlertAction(title: L("Đóng"), style: .cancel, handler: nil))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = sourceView
+            pop.sourceRect = sourceView.bounds
+        }
+        present(sheet, animated: true, completion: nil)
+    }
+
+    private func chooseDiscStyle(sourceView: UIView) {
+        let sheet = UIAlertController(title: L("Chất liệu đĩa"), message: nil, preferredStyle: .actionSheet)
+        for style in DiscStyle.allCases {
+            let mark = AppSettings.discStyle == style ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: mark + style.title, style: .default) { _ in
+                AppSettings.discStyle = style
+                if !AppSettings.cdDiscMode { AppSettings.cdDiscMode = true }
+            })
+        }
+        sheet.addAction(UIAlertAction(title: L("Đóng"), style: .cancel, handler: nil))
+        if let pop = sheet.popoverPresentationController { pop.sourceView = sourceView; pop.sourceRect = sourceView.bounds }
+        present(sheet, animated: true, completion: nil)
+    }
+
+    private func chooseDiscBackdrop(sourceView: UIView) {
+        let sheet = UIAlertController(title: L("Nền mâm đĩa"), message: nil, preferredStyle: .actionSheet)
+        for bg in DiscBackdrop.allCases {
+            let mark = AppSettings.discBackdrop == bg ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: mark + bg.title, style: .default) { _ in
+                AppSettings.discBackdrop = bg
+            })
+        }
+        sheet.addAction(UIAlertAction(title: L("Đóng"), style: .cancel, handler: nil))
+        if let pop = sheet.popoverPresentationController { pop.sourceView = sourceView; pop.sourceRect = sourceView.bounds }
+        present(sheet, animated: true, completion: nil)
+    }
+
+    private func chooseAutoMixMode(sourceView: UIView) {
+        let sheet = UIAlertController(title: L("Auto-Mixer (tự trộn bài)"),
+                                      message: L("Tự động hoà âm và nối nhịp mượt sang bài kế tiếp."),
+                                      preferredStyle: .actionSheet)
+        for m in AutoMixMode.allCases {
+            let mark = AppSettings.autoMixMode == m ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: mark + m.title, style: .default) { _ in
+                AppSettings.autoMixMode = m
+                Toast.show(Lf("Auto-Mixer: %@", m.title))
+            })
+        }
+        sheet.addAction(UIAlertAction(title: L("Đóng"), style: .cancel, handler: nil))
+        if let pop = sheet.popoverPresentationController { pop.sourceView = sourceView; pop.sourceRect = sourceView.bounds }
+        present(sheet, animated: true, completion: nil)
     }
 
     @objc private func discModeChanged() {
@@ -781,6 +927,7 @@ final class NowPlayingViewController: UIViewController {
             loadLyrics()
             apply(mode: .lyrics, animated: false)
             stage.isHidden = false
+            stage.setStageActive(true)
             stage.setControls(visible: true, animated: false)
             stage.setInfo(hidden: false, animated: false)
             lyricsView.anchorFraction = 0.33
@@ -795,6 +942,7 @@ final class NowPlayingViewController: UIViewController {
         } else {
             stage.alpha = 0
             stage.isHidden = true
+            stage.setStageActive(false)
             landscapeLyrics = false
             lyricsView.isUserInteractionEnabled = true
             updateLyricsFrame()
@@ -811,6 +959,7 @@ final class NowPlayingViewController: UIViewController {
     /// Xoay ngang: ẩn mọi thứ của bố cục dọc, chỉ để nền màu, lời và bảng điều khiển bên trái.
     private func landscapeOverride() {
         mediaView.alpha = 0
+        discBackdropView.alpha = 0
         discView.alpha = 0
         discView.setActive(false)
         discView.isUserInteractionEnabled = false
@@ -845,7 +994,7 @@ final class NowPlayingViewController: UIViewController {
     private func syncStage() {
         let engine = PlayerEngine.shared
         guard let song = engine.currentSong else { return }
-        stage.set(title: song.title, artist: song.artist, image: engine.artwork)
+        stage.set(title: song.title, artist: song.artist, image: engine.artwork, accent: tone, videoId: song.videoId)
         stage.setPlaying(engine.isPlaying || engine.isLoading)
         stage.reverb.tintColor = ReverbSettings.enabled ? NowPlayingViewController.green : .white
         stage.translate.setImage(InfoRow.translateImage(on: TranslateSettings.enabled), for: .normal)
@@ -924,12 +1073,7 @@ final class NowPlayingViewController: UIViewController {
         infoA.set(title: song.title, artist: song.artist, explicit: explicit, liked: liked)
         infoB.set(title: song.title, artist: song.artist, explicit: explicit, liked: liked)
 
-        let context = engine.contextTitle ?? L("Đang phát")
-        if contextPill.titleLabel.text != context {
-            contextPill.titleLabel.text = context
-            let width = (context as NSString).size(withAttributes: [.font: contextPill.titleLabel.font as Any]).width
-            pillWidth?.constant = min(190, ceil(width) + 32)
-        }
+        updateContextPillText()
 
         if let image = engine.artwork, shownArtwork !== image {
             shownArtwork = image
@@ -961,7 +1105,7 @@ final class NowPlayingViewController: UIViewController {
 
         let showsPause = engine.isPlaying || engine.isLoading
         playButton.setImageAnimated(showsPause ? Icons.pause(64) : Icons.play(64), key: showsPause ? "pause" : "play")
-        discView.configure(image: engine.artwork, title: song.title, accent: tone)
+        discView.configure(videoId: song.videoId, image: engine.artwork, title: song.title, accent: tone)
         discView.setPlaying(showsPause, animated: didAppearOnce)
         shuffleButton.tintColor = engine.shuffleOn ? NowPlayingViewController.green : iconColor.withAlphaComponent(0.7)
         shuffleDot.alpha = engine.shuffleOn && mode != .immersive ? 1 : 0
@@ -986,7 +1130,7 @@ final class NowPlayingViewController: UIViewController {
         guard let color = image.songTone() else { return }
         tone = color
         coverLuminance = image.bottomLuminance() ?? 0.2
-        discView.configure(image: image, title: PlayerEngine.shared.currentSong?.title ?? "", accent: color)
+        discView.configure(videoId: PlayerEngine.shared.currentSong?.videoId, image: image, title: PlayerEngine.shared.currentSong?.title ?? "", accent: color)
         refreshBackdrop(animated: didAppearOnce)
     }
 
@@ -1038,6 +1182,7 @@ final class NowPlayingViewController: UIViewController {
             if progress.value != fraction {
                 progress.value = fraction
             }
+            discView.setProgress(fraction)
             elapsedLabel.text = formatTime(engine.currentTime)
             remainingLabel.text = total > 0 ? "-" + formatTime(max(0, total - engine.currentTime)) : "-:--"
         }
@@ -1244,6 +1389,10 @@ final class NowPlayingViewController: UIViewController {
         }
         sheet.addAction(UIAlertAction(title: Lf("Độ đậm lời: %@…", RoundedFont.titles[AppSettings.lyricWeight]), style: .default) { [weak self] _ in
             self?.showWeightPanel()
+        })
+        sheet.addAction(UIAlertAction(title: L("Tuỳ chỉnh đĩa & Auto-Mix…"), style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            self.showDiscAndMixSheet(sourceView: self.moreGlass)
         })
         sheet.addAction(UIAlertAction(title: AppSettings.cdDiscMode ? L("Giao diện đĩa CD: Bật") : L("Giao diện đĩa CD: Tắt"), style: .default) { [weak self] _ in
             self?.discTapped()

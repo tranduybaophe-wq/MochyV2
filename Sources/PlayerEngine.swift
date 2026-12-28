@@ -584,13 +584,14 @@ final class PlayerEngine: NSObject {
             }
             return
         }
-        if isPlaying, !isLoading, duration > 0, seconds.isFinite, CrossfadeSettings.seconds >= 0 {
+        if isPlaying, !isLoading, duration > 0, seconds.isFinite {
             let remaining = duration - seconds
-            if remaining <= 45 { prepareNextIfNeeded() }
-            let fade = Double(CrossfadeSettings.seconds)
-            if fade > 0, outgoing == nil, repeatMode != .one, let pr = prepared, pr.ready {
-                let len = min(fade, max(1, duration / 3))
-                if remaining <= len + 0.1, switchToPrepared(fade: len) { return }
+            let mixMode = AppSettings.autoMixMode
+            let effectiveFade = mixMode != .off ? mixMode.mixSeconds : Double(CrossfadeSettings.seconds)
+            if effectiveFade >= 0 && remaining <= 50 { prepareNextIfNeeded() }
+            if effectiveFade > 0, outgoing == nil, repeatMode != .one, let pr = prepared, pr.ready {
+                let len = min(effectiveFade, max(2, duration / 3))
+                if remaining <= len + 0.15, switchToPrepared(fade: len) { return }
             }
         }
         NotificationCenter.default.post(name: .playerTimeChanged, object: nil)
@@ -667,6 +668,20 @@ final class PlayerEngine: NSObject {
     private var fadeTimer: Timer?
     private var fadeStart = Date()
     private var fadeLength: Double = 1
+    private var activeMixMode: AutoMixMode = .off
+
+    /// true khi Auto-Mixer đang hoà trộn 2 bài nhạc cùng lúc.
+    var isAutoMixing: Bool { return outgoing != nil && fadeTimer != nil }
+
+    /// Trộn ngay sang bài kế tiếp (nếu đã nạp sẵn thì hoà âm mượt ngay, chưa sẵn thì chuyển sang bài tiếp).
+    @discardableResult
+    func mixToNextNow() -> Bool {
+        let dur = AppSettings.autoMixMode != .off ? AppSettings.autoMixMode.mixSeconds : 6.0
+        if switchToPrepared(fade: max(4.0, dur)) { return true }
+        prepareNextIfNeeded()
+        next()
+        return false
+    }
 
     /// Chỉ số bài kế tiếp theo đúng logic của `advance` (nil nếu hết danh sách).
     private func nextIndexForAdvance() -> Int? {
@@ -685,11 +700,16 @@ final class PlayerEngine: NSObject {
 
     /// Kết thúc hiệu ứng hoà âm ngay: dừng bài cũ, bài mới về âm lượng đầy.
     private func finishFade() {
+        let wasMixing = isAutoMixing
         fadeTimer?.invalidate()
         fadeTimer = nil
         outgoing?.pause()
         outgoing = nil
+        activeMixMode = .off
         player?.volume = 1
+        if wasMixing {
+            NotificationCenter.default.post(name: .autoMixStateChanged, object: nil)
+        }
     }
 
     /// Gần hết bài thì tải sẵn bài kế (lấy link, dựng player, nạp đệm) để chuyển không bị khựng.
@@ -772,11 +792,23 @@ final class PlayerEngine: NSObject {
         attach(pr.player, item: pr.item)
         activateSession()
         if fade > 0.05 {
+            activeMixMode = AppSettings.autoMixMode
+            // Chế độ DJ / Radio: bỏ qua vài giây mở đầu tĩnh của bài mới để nhịp nối liền mạch.
+            let incomingDur = pr.item.duration.seconds
+            if activeMixMode.introSkipFraction > 0, incomingDur.isFinite, incomingDur > 90 {
+                let skip = min(activeMixMode.maxIntroSkipSeconds, incomingDur * activeMixMode.introSkipFraction)
+                if skip > 0.5 {
+                    let target = CMTime(seconds: skip, preferredTimescale: 600)
+                    pr.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                    currentTime = skip
+                }
+            }
             pr.player.volume = 0
             outgoing = old
             fadeStart = Date()
             fadeLength = fade
             fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.fadeTick() }
+            NotificationCenter.default.post(name: .autoMixStateChanged, object: nil)
         } else {
             pr.player.volume = 1
             old?.pause()
@@ -788,8 +820,17 @@ final class PlayerEngine: NSObject {
 
     private func fadeTick() {
         let x = min(1, Date().timeIntervalSince(fadeStart) / fadeLength)
-        outgoing?.volume = Float(cos(x * Double.pi / 2))
-        player?.volume = Float(sin(x * Double.pi / 2))
+        switch activeMixMode {
+        case .dj, .radio:
+            // Đường cong trộn kiểu DJ: bài mới vào sớm hơn (0 -> 0.65), bài cũ giữ lực rồi hạ êm (0.35 -> 1.0) để không bị hụt nhịp.
+            let inFrac = min(1.0, x / 0.65)
+            let outFrac = max(0.0, min(1.0, (x - 0.30) / 0.70))
+            outgoing?.volume = Float(cos(outFrac * Double.pi / 2))
+            player?.volume = Float(sin(inFrac * Double.pi / 2))
+        case .off, .smooth:
+            outgoing?.volume = Float(cos(x * Double.pi / 2))
+            player?.volume = Float(sin(x * Double.pi / 2))
+        }
         if x >= 1 { finishFade() }
     }
 

@@ -22,6 +22,7 @@ final class MiniPlayerView: UIView {
     private let preBlur = UIVisualEffectView(effect: UIBlurEffect(style: Theme.blurStyle))
     private let preBlur2 = UIVisualEffectView(effect: UIBlurEffect(style: Theme.blurStyle))
     private let art = UIImageView()
+    private let miniSpindle = UIView()
     private let titleLabel = UILabel()
     private let artistLabel = UILabel()
     private let playButton = ControlButton(type: .custom)
@@ -89,6 +90,20 @@ final class MiniPlayerView: UIView {
         art.layer.cornerRadius = 12
         art.backgroundColor = Theme.placeholder
         blur.contentView.addSubview(art)
+
+        miniSpindle.translatesAutoresizingMaskIntoConstraints = false
+        miniSpindle.isUserInteractionEnabled = false
+        miniSpindle.backgroundColor = UIColor(white: 0.1, alpha: 0.95)
+        miniSpindle.layer.cornerRadius = 4.5
+        miniSpindle.layer.borderWidth = 1.5
+        miniSpindle.layer.borderColor = UIColor(white: 1, alpha: 0.85).cgColor
+        art.addSubview(miniSpindle)
+        NSLayoutConstraint.activate([
+            miniSpindle.centerXAnchor.constraint(equalTo: art.centerXAnchor),
+            miniSpindle.centerYAnchor.constraint(equalTo: art.centerYAnchor),
+            miniSpindle.widthAnchor.constraint(equalToConstant: 9),
+            miniSpindle.heightAnchor.constraint(equalToConstant: 9)
+        ])
 
         titleLabel.font = Theme.bold(15)
         titleLabel.textColor = Theme.primaryText
@@ -161,6 +176,54 @@ final class MiniPlayerView: UIView {
         NotificationCenter.default.addObserver(self, selector: #selector(timeChanged),
                                                name: .playerTimeChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(accentChanged), name: .accentChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(syncMiniDiscStyle), name: .discAppearanceChanged, object: nil)
+        syncMiniDiscStyle()
+    }
+
+    @objc private func syncMiniDiscStyle() {
+        let on = AppSettings.miniDiscSpin
+        art.layer.cornerRadius = on ? 20 : 12
+        art.layer.borderWidth = on ? 2.0 : 0
+        art.layer.borderColor = UIColor(white: 0.08, alpha: 0.85).cgColor
+        miniSpindle.isHidden = !on
+        if on {
+            setMiniSpinning(PlayerEngine.shared.isPlaying)
+        } else {
+            art.layer.removeAnimation(forKey: "miniDiscSpin")
+            art.layer.speed = 1.0
+            art.layer.timeOffset = 0.0
+            art.layer.beginTime = 0.0
+        }
+    }
+
+    private func setMiniSpinning(_ playing: Bool) {
+        guard AppSettings.miniDiscSpin else { return }
+        let key = "miniDiscSpin"
+        if art.layer.animation(forKey: key) == nil {
+            let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+            anim.fromValue = 0
+            anim.toValue = CGFloat.pi * 2
+            anim.duration = 9.0
+            anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
+            art.layer.add(anim, forKey: key)
+        }
+        if playing {
+            if art.layer.speed == 0 {
+                let pausedTime = art.layer.timeOffset
+                art.layer.speed = 1.0
+                art.layer.timeOffset = 0.0
+                art.layer.beginTime = 0.0
+                let sincePause = art.layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
+                art.layer.beginTime = sincePause
+            }
+        } else {
+            if art.layer.speed > 0 {
+                let pausedTime = art.layer.convertTime(CACurrentMediaTime(), from: nil)
+                art.layer.speed = 0.0
+                art.layer.timeOffset = pausedTime
+            }
+        }
     }
 
     /// Nền tonal Material 3: màu bề mặt pha một chút màu nhấn.
@@ -300,6 +363,7 @@ final class MiniPlayerView: UIView {
         artistLabel.text = engine.isLoading ? L("Đang tải…") : song.artist
         let icon = engine.isPlaying ? Icons.pause(26) : Icons.play(26)
         playButton.setImageAnimated(icon, key: engine.isPlaying ? "pause" : "play")
+        setMiniSpinning(engine.isPlaying)
         if shownVideoId != song.videoId {
             shownVideoId = song.videoId
             art.image = nil

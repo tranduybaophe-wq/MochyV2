@@ -15,7 +15,7 @@ on:
         description: 'Kênh phát hành (dev = bản thử nghiệm, stable = bản ổn định)'
         type: choice
         options: [dev, stable]
-        default: dev
+        default: stable
 
 permissions:
   contents: write
@@ -28,7 +28,7 @@ jobs:
   build:
     runs-on: macos-latest
     env:
-      CHANNEL: ${{ github.event.inputs.channel || 'dev' }}
+      CHANNEL: ${{ github.event.inputs.channel || 'stable' }}
       BUILD_NUMBER: ${{ github.run_number }}
       BUILD_COMMIT: ${{ github.sha }}
       GH_TOKEN: ${{ github.token }}

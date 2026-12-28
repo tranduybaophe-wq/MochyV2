@@ -1,4 +1,4 @@
-Version 0.20.6-31, package version 0.20.6-31.4, build 4, channel dev, commit 00e7835
+Version 0.20.6-31, package version 0.20.6-31, build 6, channel stable, commit 83c56f8
 SDK: /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.5.sdk
 swift-driver version: 1.148.6 <unknown>:0: warning: using sysroot for 'iPhoneOS' but targeting 'MacOSX'
 Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
@@ -19,6 +19,28 @@ Sources/FloatingTabBar.swift:606:21: warning: immutable value 'b' was never used
     |                     `- warning: immutable value 'b' was never used; consider replacing with '_' or removing it [#no-usage]
 607 |                 let c = i == hover ? Theme.accent : inkColor.withAlphaComponent(0.78)
 608 |                 iconViews[i].tintColor = c
+
+Sources/VinylSoundFX.swift:134:22: warning: initialization of 'UnsafeBufferPointer<UInt32>' results in a dangling buffer pointer [#TemporaryPointers]
+132 |         func appendU32(_ v: UInt32) {
+133 |             var le = v.littleEndian
+134 |             d.append(UnsafeBufferPointer(start: &le, count: 1))
+    |                      |                          |- note: implicit argument conversion from 'UInt32' to 'UnsafePointer<UInt32>?' produces a pointer valid only for the duration of the call to 'init(start:count:)'
+    |                      |                          `- note: use 'withUnsafePointer' in order to explicitly convert argument to pointer valid for a defined scope
+    |                      `- warning: initialization of 'UnsafeBufferPointer<UInt32>' results in a dangling buffer pointer [#TemporaryPointers]
+135 |         }
+136 |         func appendU16(_ v: UInt16) {
+
+Sources/VinylSoundFX.swift:138:22: warning: initialization of 'UnsafeBufferPointer<UInt16>' results in a dangling buffer pointer [#TemporaryPointers]
+136 |         func appendU16(_ v: UInt16) {
+137 |             var le = v.littleEndian
+138 |             d.append(UnsafeBufferPointer(start: &le, count: 1))
+    |                      |                          |- note: implicit argument conversion from 'UInt16' to 'UnsafePointer<UInt16>?' produces a pointer valid only for the duration of the call to 'init(start:count:)'
+    |                      |                          `- note: use 'withUnsafePointer' in order to explicitly convert argument to pointer valid for a defined scope
+    |                      `- warning: initialization of 'UnsafeBufferPointer<UInt16>' results in a dangling buffer pointer [#TemporaryPointers]
+139 |         }
+140 |         d.append(contentsOf: "RIFF".utf8)
+
+[#TemporaryPointers]: <https://docs.swift.org/compiler/documentation/diagnostics/temporary-pointers>
 ==> Binary info
 build/pkg/Applications/MochyiOS.app/MochyiOS: Mach-O 64-bit executable arm64
 build/pkg/Applications/MochyiOS.app/MochyiOS:
@@ -75,20 +97,20 @@ LaunchScreen.storyboardc OK
 ==> Preparing the .ipa payload (before the jailbreak entitlements are applied)
 ==> Pseudo-signing the .deb binary with ldid (jailbreak entitlements)
 ==> Packaging .deb
-dpkg-deb: building package 'com.puc.mochyios' in 'dist/com.puc.mochyios_0.20.6-31.4_iphoneos-arm.deb'.
+dpkg-deb: building package 'com.puc.mochyios' in 'dist/com.puc.mochyios_0.20.6-31_iphoneos-arm.deb'.
 ==> Packaging .ipa
 ==> Done
-total 11624
--rw-r--r--  1 runner  staff  2963014 Dec 28 14:51 com.puc.mochyios_0.20.6-31.4_iphoneos-arm.deb
--rw-r--r--  1 runner  staff  2982993 Dec 28 14:51 MochyiOS_0.20.6-31.4.ipa
+total 11752
+-rw-r--r--  1 runner  staff  2995884 Dec 28 15:22 com.puc.mochyios_0.20.6-31_iphoneos-arm.deb
+-rw-r--r--  1 runner  staff  3015092 Dec 28 15:22 MochyiOS_0.20.6-31.ipa
  new Debian package, version 2.0.
- size 2963014 bytes: control archive=618 bytes.
-     452 bytes,    10 lines      control
+ size 2995884 bytes: control archive=614 bytes.
+     450 bytes,    10 lines      control
      183 bytes,     5 lines   *  postinst             #!/bin/sh
       86 bytes,     5 lines   *  postrm               #!/bin/sh
  Package: com.puc.mochyios
  Name: Mochy Remake
- Version: 0.20.6-31.4
+ Version: 0.20.6-31
  Architecture: iphoneos-arm
  Description: Music player for iOS 12+ (rootful), a Swift port of Mochy Music. Search and stream from YouTube Music, background playback and lock screen controls.
  Depends: firmware (>= 12.2)
